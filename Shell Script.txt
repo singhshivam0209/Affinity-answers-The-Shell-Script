@@ -1,0 +1,93 @@
+Shell Script: parse_sp500.sh
+Bash
+#!/usr/bin/env bash
+
+# Exit immediately if a command fails
+set -euo pipefail
+
+CSV_URL="https://raw.githubusercontent.com/datasets/s-and-p-500-companies/refs/heads/main/data/constituents.csv"
+
+echo "Fetching and parsing data..." >&2
+
+# 1. Fetch CSV using curl
+# 2. Use python3 inline to robustly parse CSV columns and extract first 4-digit year
+curl -sL "$CSV_URL" | python3 -c '
+import sys
+import csv
+import re
+
+reader = csv.DictReader(sys.stdin)
+records = []
+
+for row in reader:
+    # Extract Company Name (Security) and Headquarters Location
+    name = row.get("Security", "").strip()
+    location = row.get("Headquarters Location", "").strip()
+    raw_founded = row.get("Founded", "").strip()
+    
+    # Extract the primary 4-digit founding year (handles cases like "2013 (1888)" or "1902/1908")
+    year_match = re.search(r"\b(\d{4})\b", raw_founded)
+    year = int(year_match.group(1)) if year_match else 9999
+    display_year = year_match.group(1) if year_match else "N/A"
+    
+    if name:
+        records.append((year, display_year, name, location))
+
+# Sort chronologically by founding year
+records.sort(key=lambda x: x[0])
+
+# Print formatted output
+print(f"{'FOUNDED':<10} | {'COMPANY NAME':<40} | {'LOCATION'}")
+print("-" * 80)
+for _, display_year, name, location in records:
+    print(f"{display_year:<10} | {name:<40} | {location}")
+'
+Alternative: Pure CLI Pipeline (using curl, awk, and sort)
+If you specifically need standard GNU command-line utilities without invoking Python:
+
+Bash
+#!/usr/bin/env bash
+
+CSV_URL="https://raw.githubusercontent.com/datasets/s-and-p-500-companies/refs/heads/main/data/constituents.csv"
+
+# Fetch CSV, format with FPAT for CSV quotes, extract year, and sort numerically
+curl -sL "$CSV_URL" | gawk '
+BEGIN {
+    FPAT = "([^,]+)|(\"[^\"]+\")"
+}
+NR > 1 {
+    # $2: Security (Company Name), $5: Location, $8: Founded
+    name = $2
+    location = $5
+    founded = $8
+    
+    # Clean up quotes
+    gsub(/^\"|\"$/, "", name)
+    gsub(/^\"|\"$/, "", location)
+    gsub(/^\"|\"$/, "", founded)
+    
+    # Extract first 4-digit year
+    match(founded, /[0-9]{4}/)
+    year = (RSTART > 0) ? substr(founded, RSTART, 4) : "9999"
+    
+    printf "%s\t%s\t%s\n", year, name, location
+}' | sort -k1,1n | gawk -F'\t' '
+BEGIN {
+    printf "%-10s | %-40s | %s\n", "FOUNDED", "COMPANY NAME", "LOCATION"
+    print "--------------------------------------------------------------------------------"
+}
+{
+    year = ($1 == "9999") ? "N/A" : $1
+    printf "%-10s | %-40s | %s\n", year, $2, $3
+}'
+How to Run It
+Save the code into a file named parse_sp500.sh.
+
+Grant executable permissions:
+
+Bash
+chmod +x parse_sp500.sh
+Run the script:
+
+Bash
+./parse_sp500.sh
